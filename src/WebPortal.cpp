@@ -10,6 +10,7 @@
 #include "Gfx.h"
 #include "OtaUpdate.h"
 #include "StockClient.h"
+#include "features/weather/WeatherClient.h"
 #include "UsageClient.h"
 #if WITH_RADAR
 #include "RadarClient.h"
@@ -278,6 +279,21 @@ static void handleStatus() {
   r.url = radarLastUrl().c_str();
   smalltv::writeStatusRadar(out, r);
 #endif
+  {
+    const WeatherData& wd = weatherGet();
+    smalltv::StatusWeather sw;
+    sw.valid = wd.valid;
+    sw.error = wd.error;
+    sw.fails = wd.fails;
+    sw.temp = wd.temp;
+    sw.tempMin = wd.tempMin;
+    sw.tempMax = wd.tempMax;
+    sw.humidity = wd.humidity;
+    sw.windSpeed = wd.windSpeed;
+    sw.code = wd.weatherCode;
+    sw.desc = weatherCodeToDesc(wd.weatherCode);
+    smalltv::writeStatusWeather(out, sw);
+  }
   smalltv::writeStatusEnd(out);
   server.sendContent("", 0);   // the last chunk
 }
@@ -450,6 +466,7 @@ static void handleRefresh() {
 #if WITH_TICKER
   stocksForceRefreshAll();
 #endif
+  weatherForceRefresh();
   server.send(200, "application/json", "{\"ok\":true}");
 }
 

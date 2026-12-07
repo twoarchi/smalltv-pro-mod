@@ -59,10 +59,89 @@ const WeatherData& weatherGet() {
   return g_weather;
 }
 
+static bool parseOpenMeteo(const String& payload, WeatherData& d) {
+  if (payload.length() == 0) return false;
+
+  JsonDocument filter;
+  filter["current"]["temperature_2m"] = true;
+  filter["current"]["relative_humidity_2m"] = true;
+  filter["current"]["weather_code"] = true;
+  filter["current"]["wind_speed_10m"] = true;
+  filter["daily"]["temperature_2m_max"] = true;
+  filter["daily"]["temperature_2m_min"] = true;
+
+  JsonDocument doc;
+  DeserializationError err = deserializeJson(doc, payload.c_str(), DeserializationOption::Filter(filter));
+  if (err) return false;
+
+  JsonObjectConst cur = doc["current"];
+  if (cur.isNull() || cur["temperature_2m"].isNull()) return false;
+
+  d.temp        = cur["temperature_2m"].as<float>();
+  d.humidity    = cur["relative_humidity_2m"] | 0;
+  d.weatherCode = cur["weather_code"] | 0;
+  d.windSpeed   = cur["wind_speed_10m"] | 0.0f;
+
+  d.tempMax = doc["daily"]["temperature_2m_max"][0] | d.temp;
+  d.tempMin = doc["daily"]["temperature_2m_min"][0] | d.temp;
+
+  d.valid = true;
+  d.error = false;
+  d.lastOkMs = millis();
+  return true;
+}
+
+static bool fetchOpenMeteo(float lat, float lon, uint16_t timeoutMs, WeatherData& d, bool useHttps) {
+  if (g_abortFetch) return false;
+
+  char url[288];
+  snprintf(url, sizeof(url),
+           "%s://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f"
+           "&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m"
+           "&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1",
+           useHttps ? "https" : "http", lat, lon);
+
+  std::unique_ptr<NetClient> client;
+  if (useHttps) {
+    if (ESP.getFreeHeap() < 28000 || platformMaxFreeBlock() < 20000) return false;
+    client.reset(platformMakeSecureClient(2048, nullptr, 512, true));
+  } else {
+    client.reset(new WiFiClient());
+  }
+  if (!client) return false;
+
+  HTTPClient http;
+  uint16_t t = (timeoutMs > 4500) ? 4500 : (timeoutMs < 2500 ? 2500 : timeoutMs);
+  http.setTimeout(t);
+#if defined(SMALLTV_FAMILY_ESP32)
+  http.setConnectTimeout(3000);
+#endif
+  http.setReuse(false);
+  http.useHTTP10(false); // Open-Meteo uses HTTP/1.1 chunked transfer encoding
+  if (!http.begin(*client, url)) return false;
+  http.setUserAgent(F(FW_NAME));
+  http.addHeader("Accept", "application/json");
+  http.addHeader("Accept-Encoding", "identity");
+
+  yield();
+  int code = http.GET();
+  yield();
+  if (code != HTTP_CODE_OK || g_abortFetch) {
+    http.end();
+    return false;
+  }
+
+  String payload = http.getString();
+  http.end();
+  if (g_abortFetch) return false;
+
+  return parseOpenMeteo(payload, d);
+}
+
 static bool fetchWttr(float lat, float lon, uint16_t timeoutMs, WeatherData& d) {
   if (g_abortFetch) return false;
 
-  // wttr.in format=j2 provides compact 3KB JSON containing current + daily min/max
+  // Fallback: wttr.in format=j2 compact JSON
   char url[128];
   snprintf(url, sizeof(url), "http://wttr.in/%.4f,%.4f?format=j2", lat, lon);
 
@@ -77,6 +156,7 @@ static bool fetchWttr(float lat, float lon, uint16_t timeoutMs, WeatherData& d) 
   if (!http.begin(*client, url)) return false;
   http.setUserAgent(F("curl/7.88.1"));
   http.addHeader("Accept", "application/json");
+  http.addHeader("Accept-Encoding", "identity");
 
   yield();
   int code = http.GET();
@@ -147,7 +227,15 @@ void weatherService(const Settings& s) {
 
   g_abortFetch = false;
   g_fetching = true;
-  if (fetchWttr(lat, lon, s.httpTimeout, g_weather)) {
+  bool ok = fetchOpenMeteo(lat, lon, s.httpTimeout, g_weather, false);
+  if (!ok && !g_abortFetch) {
+    ok = fetchOpenMeteo(lat, lon, s.httpTimeout, g_weather, true);
+  }
+  if (!ok && !g_abortFetch) {
+    ok = fetchWttr(lat, lon, s.httpTimeout, g_weather);
+  }
+
+  if (ok) {
     g_weather.valid = true;
     g_weather.error = false;
     g_weather.lastOkMs = millis();

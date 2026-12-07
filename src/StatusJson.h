@@ -76,6 +76,12 @@ struct StatusRadar {
   uint32_t triedAgo = 0, okAgo = 0;
   const char* url = "";         // left out when empty
 };
+struct StatusWeather {
+  bool valid = false, error = false;
+  float temp = 0, tempMin = 0, tempMax = 0, windSpeed = 0;
+  uint8_t humidity = 0, code = 0, fails = 0;
+  const char* desc = "";
+};
 
 namespace statusout {
 // `,"key":` (the key is a PSTR literal with its comma and quotes), then the value.
@@ -180,6 +186,24 @@ template <class Out> void writeStatusRadar(Out& out, const StatusRadar& r) {
   if (r.hasTried) member(out, PSTR(",\"triedAgo\":"), r.triedAgo);
   if (r.hasOk) member(out, PSTR(",\"okAgo\":"), r.okAgo);
   if (r.url[0]) member(out, PSTR(",\"url\":"), r.url);
+  jsonout::raw(out, PSTR("}"));
+}
+
+// `,"weather":{...}`.
+template <class Out> void writeStatusWeather(Out& out, const StatusWeather& w) {
+  using statusout::member;
+  member(out, PSTR(",\"weather\":{\"valid\":"), w.valid);
+  member(out, PSTR(",\"error\":"), w.error);
+  member(out, PSTR(",\"fails\":"), w.fails);
+  if (w.valid) {
+    member(out, PSTR(",\"temp\":"), w.temp);
+    member(out, PSTR(",\"tempMin\":"), w.tempMin);
+    member(out, PSTR(",\"tempMax\":"), w.tempMax);
+    member(out, PSTR(",\"humidity\":"), w.humidity);
+    member(out, PSTR(",\"windSpeed\":"), w.windSpeed);
+    member(out, PSTR(",\"code\":"), w.code);
+    if (w.desc[0]) member(out, PSTR(",\"desc\":"), w.desc);
+  }
   jsonout::raw(out, PSTR("}"));
 }
 
